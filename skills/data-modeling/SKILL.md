@@ -1,3 +1,8 @@
+---
+name: data-modeling
+description: Constructive data modeling - choose a representation whose values are exactly the legal values. Use when defining or changing a data type (struct, enum, record, component, sum or product type), when shaping a function signature around optional or invalid input, or when about to state an invariant in a comment, an assert or a validator.
+---
+
 # MODEL — constructive data modeling (binding)
 
 Governs how data types are defined, in any language with product and sum types. [[NONDUAL.md]]

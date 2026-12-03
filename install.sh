@@ -343,17 +343,16 @@ prompt_tools() {
 # once so the installed instructions match across tools.
 build_combined_agents() {
     local instruction_file
+    local -a modules=(NONDUAL.md PROSE.md VERIFY.md EDITING.md VOICE.md DISPATCH.md)
+
+    # HARNESS.md describes the zsh shell snapshot; Git Bash on Windows has none.
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) ;;
+        *) modules+=(HARNESS.md) ;;
+    esac
+
     cat "$SCRIPT_DIR/AGENTS.md" > "$COMBINED_AGENTS"
-    for instruction_file in \
-        FFF.md \
-        MODEL.md \
-        NONDUAL.md \
-        PROSE.md \
-        VERIFY.md \
-        EDITING.md \
-        VOICE.md \
-        DISPATCH.md \
-        HARNESS.md; do
+    for instruction_file in "${modules[@]}"; do
         printf '\n\n' >> "$COMBINED_AGENTS"
         cat "$SCRIPT_DIR/$instruction_file" >> "$COMBINED_AGENTS"
     done
@@ -437,10 +436,8 @@ restore_legacy_claude_skills() {
     done
 }
 
-# Install repository skills as managed copies. A manifest distinguishes copies
-# owned by this installer from unrelated user skills with the same name.
-# Backups live outside skills/ so no tool discovers them.
-# Names passed after the root are skipped: another product owns those copies.
+# Install repository skills as managed copies, tracked in a manifest. Backups live
+# outside skills/ so no tool discovers them. Names after the root are skipped.
 install_skills() {
     local tool_name="$1"
     local tool_root="$2"
@@ -518,17 +515,13 @@ install_claude_items() {
     : > "$manifest.tmp"
     install_item "$CLAUDE_DIR" Claude agents
 
-    # Global config files, installed as managed copies so this works on Windows
-    # where Git Bash may copy instead of creating symlinks.
-    # RTK.md is intentionally excluded: it is private (mode 600) and stays
-    # machine-local, so its @import in CLAUDE.md resolves only where it exists.
+    # Managed copies, not symlinks: Git Bash on Windows may copy anyway.
+    # RTK.md is excluded on purpose: it is private and stays machine-local.
     install_item "$CLAUDE_DIR" Claude CLAUDE.md
-    install_item "$CLAUDE_DIR" Claude FFF.md
     install_item "$CLAUDE_DIR" Claude HARNESS.md
     install_item "$CLAUDE_DIR" Claude VERIFY.md
     install_item "$CLAUDE_DIR" Claude NONDUAL.md
     install_item "$CLAUDE_DIR" Claude PROSE.md
-    install_item "$CLAUDE_DIR" Claude MODEL.md
     install_item "$CLAUDE_DIR" Claude AGENTS.md "$COMBINED_AGENTS"
     install_item "$CLAUDE_DIR" Claude docs
 
@@ -820,13 +813,8 @@ prune_workflow_backups() {
     done < <(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -print | sort -r | tail -n "+$((BACKUP_RETENTION + 1))")
 }
 
-# Hooks. settings.json is NOT a symlink — Claude Code writes to it (permissions,
-# model choice, MCP state), so replacing it with a link into this repo would make
-# the repo churn on every session. Instead each hook this repo owns is MERGED in
-# idempotently, keyed by its command string, leaving everything else untouched.
-#
-# Without this step a hook lives only in ~/.claude/settings.json, which no repo
-# tracks and no machine rebuild restores.
+# Hooks are merged into settings.json, keyed by command string. The file is never
+# a symlink: Claude Code writes to it.
 install_hook() {
     local event="$1" matcher="$2" cmd="$3"
     python3 - "$event" "$matcher" "$cmd" <<'PY'
@@ -863,15 +851,8 @@ print(f"  {event}({matcher}) {cmd} — installed (backup at {bak})")
 PY
 }
 
-# Commands this repo owns. Every one of them is removed from EVERY event and
-# matcher in settings.json before install, so a file that was hand-edited or
-# written by an older installer converges on the canonical layout instead of
-# accumulating duplicates across events. Without this step, moving a hook
-# between events (e.g. cc-doctrine PreToolUse → SessionStart) leaves the old
-# entry behind, and a SessionStart-only hook silently fires on every tool call.
-#
-# Anything NOT on this list — user hooks, graphify hook-guard, third-party
-# plugin hooks — is left untouched.
+# Commands this repo owns. Each is removed from every event and matcher before
+# install, so a hook moved between events leaves no stale entry. Others stay.
 OWNED_HOOK_COMMANDS=(
     cc-nospin
     cc-doctrine
@@ -937,10 +918,7 @@ claude_hooks_section() {
     # the only layout: a hook that moved events does not leave a stale entry.
     cleanup_owned_hooks "${OWNED_HOOK_COMMANDS[@]}"
 
-    # SessionStart: doctrine, loaded verbatim and re-fired after every compaction.
-    # cc-doctrine emits hookSpecificOutput.additionalContext with
-    # hookEventName="SessionStart"; PreToolUse ignores both the event name and the
-    # field, so the only correct home for it is here.
+    # cc-doctrine emits SessionStart additionalContext, which PreToolUse ignores.
     install_hook SessionStart "" cc-doctrine
 
     # Stop: refuse to end a turn that hedges or counts. See docs/rule-compliance.md.
@@ -955,31 +933,13 @@ claude_hooks_section() {
     # PostToolUse(Write|Edit): a wall of comments is a doc page in the wrong file.
     install_hook PostToolUse "Write|Edit" cc-comment-wall
 
-    # cc-context-warn, cc-cost-tick and cc-statusline are deliberately NOT wired
-    # any more. They grew up into cha-ching, which does the same job better: it
-    # chains to an existing statusline instead of taking the slot, reads cost and
-    # context from the payload rather than parsing transcripts, and rate-limits the
-    # bell so a tool-heavy turn lands as a few weighty numbers instead of a stream
-    # of small ones.
-    #
-    #   claude plugin marketplace add api-haus/cha-ching
-    #   claude plugin install cha-ching@cha-ching
-    #   /cha-ching:setup
-    #
-    # The scripts stay in bin/ because docs/context-usage.md explains its findings
-    # through them, and because they are the smallest working version of the idea —
-    # useful to read, and to fall back on. Wiring both would give you two statuslines
-    # fighting for one slot and two bells for one turn. cleanup_owned_hooks above
-    # still removes any that a prior install left behind.
+    # cc-context-warn, cc-cost-tick and cc-statusline are not wired on purpose:
+    # see docs/context-usage.md. cleanup_owned_hooks still removes old installs.
 }
 
-# Codex reads hooks from ~/.codex/hooks.json. Same shape as Claude Code's
-# settings.json hooks block, but: matchers are regex (anchor them), non-managed
-# hooks must be trusted once via /hooks, and Stop's decision:"block" means
-# "continue with reason as a new prompt" rather than "reject the stop".
-#
-# Only commands this repo owns are replaced. User hooks and the graphify
-# hook-check entry are left alone.
+# Codex hooks live in ~/.codex/hooks.json: matchers are regex (anchor them), and a
+# Stop decision:"block" continues with the reason as a new prompt.
+# Only commands this repo owns are replaced.
 CODEX_OWNED_HOOK_COMMANDS=(
     cc-nospin
     cc-doctrine
@@ -1047,10 +1007,8 @@ print(f"  codex: {event}({matcher}) {cmd} — installed (backup at {bak})")
 PY
 }
 
-# Analogous to cleanup_owned_hooks, but for ~/.codex/hooks.json. Removes every
-# command this repo owns from every event and matcher before installing, so a
-# hook that moved events (or a name that dropped out of CODEX_OWNED_HOOK_COMMANDS)
-# converges instead of accumulating stale entries.
+# cleanup_owned_hooks for ~/.codex/hooks.json: removes every owned command from
+# every event and matcher, so a moved or dropped hook leaves no stale entry.
 cleanup_owned_codex_hooks() {
     python3 - "$@" <<'PY'
 import json, os, sys
@@ -1104,10 +1062,7 @@ codex_hooks_section() {
     echo ""
     echo "Codex hooks:"
 
-    # Remove any prior installs of the hooks this repo owns, wherever they live in
-    # ~/.codex/hooks.json. Lets the canonical layout below be the only layout, and
-    # makes CODEX_OWNED_HOOK_COMMANDS the single source of truth for what this repo
-    # manages. User hooks (e.g. graphify hook-check) are left untouched.
+    # Remove prior installs of owned hooks first; user hooks are left untouched.
     cleanup_owned_codex_hooks "${CODEX_OWNED_HOOK_COMMANDS[@]}"
 
     install_codex_hook SessionStart "" cc-doctrine
@@ -1117,11 +1072,8 @@ codex_hooks_section() {
     install_codex_hook Stop "" cc-no-hedge
 }
 
-# The bare `unity` name may collide with an installed Unity CLI. Whichever PATH
-# entry comes first wins, so automation should use an unambiguous command.
-#
-# unity-editor is the unambiguous name; `unity` is kept as a compatibility alias
-# for existing interactive usage.
+# `unity` may collide with an installed Unity CLI (first PATH entry wins):
+# automation uses unity-editor; `unity` stays as an alias for interactive use.
 unity_launcher_section() {
     local resolved
     echo ""
@@ -1280,10 +1232,8 @@ main() {
     unity_launcher_section
     print_summary
 
-    # If this script was launched from a Windows shortcut or double-click, the
-    # console closes the moment the process exits and the output is unreadable.
-    # Pause only when stdout is a terminal so piped/CI runs stay unattended.
-    # /dev/tty is used for the read because stdin may be redirected in a shortcut.
+    # A double-clicked console closes on exit: pause when stdout is a terminal.
+    # Read from /dev/tty because a shortcut may redirect stdin.
     if [[ "$INTERACTIVE" -eq 1 ]]; then
         echo ""
         printf 'Press Enter to close... '

@@ -31,6 +31,20 @@ When enabled:
   transcript inspection.
 - `cc-cost-tick` reports changes in the client-provided session estimate.
 
+`install.sh` does not wire these scripts. The cha-ching plugin replaced them: it
+chains to an existing statusline instead of taking the slot, reads cost and
+context from the payload instead of parsing transcripts, and rate-limits the
+bell. Wiring both gives two statuslines for one slot and two bells for one turn.
+
+```text
+claude plugin marketplace add api-haus/cha-ching
+claude plugin install cha-ching@cha-ching
+/cha-ching:setup
+```
+
+The scripts stay in `bin/` as the smallest working version of the idea and as a
+fallback.
+
 Treat displayed cost as an estimate unless it comes from the provider's billing
 or usage interface. Subscription limits, API billing, cached-token accounting,
 and model pricing are separate concerns.

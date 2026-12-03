@@ -201,7 +201,9 @@ my-claude-workflow/
 Binding root documents are assembled into the global `AGENTS.md` installed for
 Claude and Codex. The separate files remain the maintainable source modules;
 Codex does not follow Claude-style Markdown imports. `HARNESS.md` is included
-with an explicit Claude Code-only condition.
+with an explicit Claude Code-only condition, and not at all on Windows. Guidance
+that applies to one kind of task lives in a skill, which loads on demand: data
+modeling is `skills/data-modeling`.
 
 ## Safety notes
 
